@@ -45,6 +45,8 @@ setMethod(
         }
         sql <- sprintf("SELECT table_name FROM information_schema.tables WHERE table_schema = '%s';", databaseSchema)
         tables <- querySql(conn, sql)[[1]]
+      } else if (!is.null(databaseSchema) && dbms(conn) %in% c("sqlite", "sqlite extended")) {
+        tables <- listSqliteTables(conn@dbiConnection, databaseSchema)
       } else {
         tables <- DBI::dbListTables(conn@dbiConnection, schema = databaseSchema)
       }
@@ -136,7 +138,7 @@ getTableNames <- function(connection, databaseSchema = NULL, cast = "lower") {
     }
   } else if (is(connection, "SQLiteConnection")) {
     if (databaseSchema != "main") rlang::abort("The only schema supported on SQLite is 'main'")
-    tableNames <- DBI::dbListTables(connection)
+    tableNames <- listSqliteTables(connection, databaseSchema)
   } else if (is(connection, "Snowflake")) {
     databaseSchemaSplit <- strsplit(databaseSchema, "\\.")[[1]]
     if (length(databaseSchemaSplit) == 2) {
@@ -197,6 +199,21 @@ existsTable <- function(connection, databaseSchema, tableName) {
   tables <- getTableNames(connection, databaseSchema)
   tableName <- tolower(cleanTableName(tableName))
   return(tableName %in% tables)
+}
+
+# RSQLite's dbListTables() ignores the schema and also returns temp tables, so query
+# the schema's own sqlite_master instead:
+listSqliteTables <- function(dbiConnection, databaseSchema) {
+  databaseSchema <- cleanDatabaseName(databaseSchema)
+  schemas <- DBI::dbGetQuery(dbiConnection, "SELECT name FROM pragma_database_list;")$name
+  if (!tolower(databaseSchema) %in% tolower(schemas)) {
+    return(character())
+  }
+  sql <- sprintf(
+    "SELECT name FROM %s.sqlite_master WHERE type IN ('table', 'view') ORDER BY name;",
+    DBI::dbQuoteIdentifier(dbiConnection, databaseSchema)
+  )
+  return(DBI::dbGetQuery(dbiConnection, sql)$name)
 }
 
 cleanDatabaseName <- function(name) {

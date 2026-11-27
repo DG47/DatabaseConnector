@@ -41,3 +41,21 @@ test_that("Get table names in schema using a DBI Postgres connection", {
   expect_true(existsTable(connection, cdmDatabaseSchema, "person"))
   expect_false(existsTable(connection, "non_existing_schema", "person"))
 })
+
+test_that("Get table names on SQLite excludes temp tables", {
+  connection <- connect(dbms = "sqlite", server = ":memory:")
+  on.exit(disconnect(connection))
+  insertTable(connection, "main", "person", data.frame(person_id = 1:3))
+  renderTranslateExecuteSql(connection, "CREATE TABLE #scratch (x INT);", progressBar = FALSE, reportOverallTime = FALSE)
+  
+  expect_equal(getTableNames(connection, "main"), "person")
+  expect_false(existsTable(connection, "main", "scratch"))
+  expect_false(existsTable(connection, "non_existing_schema", "person"))
+  expect_setequal(getTableNames(connection), c("person", "scratch"))
+  
+  rawConnection <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+  on.exit(DBI::dbDisconnect(rawConnection), add = TRUE)
+  DBI::dbWriteTable(rawConnection, "person", data.frame(person_id = 1:3))
+  DBI::dbWriteTable(rawConnection, "scratch", data.frame(x = 1), temporary = TRUE)
+  expect_equal(getTableNames(rawConnection, "main"), "person")
+})
